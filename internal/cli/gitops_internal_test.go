@@ -1,0 +1,45 @@
+package cli
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestDefaultStateDir(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if got := defaultStateDir(env(map[string]string{"XDG_STATE_HOME": "/x", "HOME": "/h"})); got != filepath.FromSlash("/x/svmmctl/gitops") {
+		t.Fatalf("with XDG_STATE_HOME: %s", got)
+	}
+	if got := defaultStateDir(env(map[string]string{"HOME": "/h"})); got != filepath.FromSlash("/h/.local/state/svmmctl/gitops") {
+		t.Fatalf("without: %s", got)
+	}
+}
+
+func TestRedactRepoDropsEveryCredentialPlace(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:tok@git.example.com/x.git":             "https://git.example.com/x.git",
+		"https://git.example.com/x.git?private_token=tok": "https://git.example.com/x.git",
+		"https://git.example.com/x.git#tok":               "https://git.example.com/x.git",
+		"https://git.example.com/x.git":                   "https://git.example.com/x.git",
+		"/srv/git/x.git":                                  "/srv/git/x.git",
+	} {
+		if got := redactRepo(in); got != want {
+			t.Errorf("redactRepo(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAHungGitIsEnded(t *testing.T) {
+	old := gitTimeout
+	gitTimeout = 200 * time.Millisecond
+	defer func() { gitTimeout = old }()
+	start := time.Now()
+	// `git -c alias.hang='!sleep 30' hang` stands in for a stalled fetch.
+	if _, err := (&puller{}).git(t.TempDir(), "-c", "alias.hang=!sleep 30", "hang"); err == nil {
+		t.Fatal("a hung git must fail")
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatalf("took %s", time.Since(start))
+	}
+}

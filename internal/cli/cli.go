@@ -46,12 +46,20 @@ commands:
                               (default svmmctl) manages it; -force deletes another
                               manager's; a file in a gitops repository is refused
 
+  gitops pull -repo URL [-branch B] [-path DIR] [-state DIR] [-interval D] [-once]
+                              keep the branch (default main) applied as manager gitops:REPO_ID,
+                              with pruning; DIR (default the repo root) holds gitops.yaml;
+                              a round every D (default 1m), or one with -once;
+                              one puller per state directory (default
+                              $XDG_STATE_HOME/svmmctl/gitops)
+  gitops status [-state DIR]  the last round; needs no server and no token
+
 With -o json, diff, apply and delete print one object: {"results":[{"id","name","action","reason"}],"exit":N}.
 
 PATH is a workload file (.yaml or .yml, one workload each) or a directory of them, walked
 recursively. Under a directory with a gitops.yaml (repo_id: NAME), found in PATH's directory or a
 parent up to the one that holds .git, the manager is gitops:NAME, and
-apply refuses: use diff there.
+apply refuses: use diff there, or let svmmctl gitops pull apply it.
 
 VM is the VM's name (it must match one VM exactly) or AGENT_ID/UUID.
 Flags go before the positional arguments.
@@ -214,7 +222,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 		if src.GitOps != "" {
 			opts.manager = "gitops:" + src.GitOps
 			if rest[0] == "apply" {
-				return refuseRun(stdout, stderr, *output, fmt.Sprintf("%s is the GitOps repository %q: use svmmctl diff there", path, src.GitOps))
+				return refuseRun(stdout, stderr, *output, fmt.Sprintf("%s is the GitOps repository %q: use svmmctl diff, or let svmmctl gitops pull apply it", path, src.GitOps))
 			}
 		}
 		if opts.prune && !src.Dir {
@@ -271,6 +279,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 				return out.finish(deleteChecked(c, out, stderr, ids, names, manager, force))
 			})
 		}
+	case "gitops":
+		return gitopsCmd(rest[1:], stdout, stderr, getenv, *output)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
