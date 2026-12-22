@@ -289,6 +289,11 @@ func (p *puller) sync(checkout string) (string, error) {
 // gitTimeout ends a git command that hangs, so a stalled fetch cannot hold the lock forever.
 var gitTimeout = 10 * time.Minute
 
+// gitAllowProtocol is what git may talk to: no file:, ext:: or git:// remote, so a -repo that
+// comes from a config cannot make git run a helper or read a local path. Tests that use local
+// remotes override it.
+var gitAllowProtocol = "https:ssh"
+
 func (p *puller) git(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
@@ -296,7 +301,7 @@ func (p *puller) git(dir string, args ...string) (string, error) {
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	// A transfer slower than 1 KB/s for a minute is dropped; the timeout covers the rest.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true",
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "GIT_ALLOW_PROTOCOL="+gitAllowProtocol,
 		"GIT_HTTP_LOW_SPEED_LIMIT=1000", "GIT_HTTP_LOW_SPEED_TIME=60")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

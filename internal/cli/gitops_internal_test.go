@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -41,5 +42,19 @@ func TestAHungGitIsEnded(t *testing.T) {
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Fatalf("took %s", time.Since(start))
+	}
+}
+
+// By default git may only use https and ssh: a file: remote is refused.
+func TestGitRefusesFileRemotesByDefault(t *testing.T) {
+	remote := filepath.Join(t.TempDir(), "r.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	old := gitAllowProtocol
+	defer func() { gitAllowProtocol = old }()
+	gitAllowProtocol = "https:ssh"
+	if _, err := (&puller{}).git(t.TempDir(), "clone", "-q", remote, filepath.Join(t.TempDir(), "c")); err == nil {
+		t.Fatal("git cloned a file: remote")
 	}
 }

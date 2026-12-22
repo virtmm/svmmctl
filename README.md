@@ -148,7 +148,7 @@ Without `-once` a round runs every `-interval` (default `1m`) until SIGINT or SI
 directory (`-state`, default `$XDG_STATE_HOME/svmmctl/gitops`) holds the checkout, a lock (one puller
 per state directory: a second one exits 5) and `status.json`, the last round, which
 `svmmctl gitops status` prints without a server or a token. Git runs as the `git` binary, with the
-credentials it already knows; user and password in `-repo` are left out of output and status.
+credentials it already knows, and only over `https` or `ssh` (`GIT_ALLOW_PROTOCOL=https:ssh`: no `file:` path, no `git://`, no `ext::` helper); user and password in `-repo` are left out of output and status.
 
 [`contrib/svmmctl-gitops.service`](contrib/svmmctl-gitops.service) is an example systemd unit. Give
 it the token of a service account made for gitops, in `SVMM_TOKEN_FILE`, not a person's token:
