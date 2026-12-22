@@ -132,13 +132,15 @@ vms/
   db/postgres.yaml
 ```
 
-`repo_id` (`[a-z0-9-]+`) names the manager: `gitops:lab`. Each round fetches the branch into a
+`repo_id` (`[a-z0-9-]+`) names the manager: `gitops:lab`. The puller is told the same name with
+`-repo-id` and refuses a round whose `gitops.yaml` names another, so a commit cannot point the prune
+at the workloads of another repository. Each round fetches the branch into a
 disposable checkout and applies the directory as `apply -prune` would, so a file removed from git
 deletes its workload; workloads of other managers are left alone. A missing or bad `gitops.yaml`
 refuses the round.
 
 ```
-svmmctl gitops pull -repo https://git.example.com/infra/vms.git -branch main -path vms -once
+svmmctl gitops pull -repo https://git.example.com/infra/vms.git -repo-id lab -branch main -path vms -once
 svmmctl gitops status
 ```
 

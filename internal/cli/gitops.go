@@ -37,9 +37,9 @@ type gitopsStatus struct {
 }
 
 type puller struct {
-	repo, branch, path, state string
-	c                         *client.Client
-	stdout, stderr            io.Writer
+	repo, repoID, branch, path, state string
+	c                                 *client.Client
+	stdout, stderr                    io.Writer
 }
 
 // defaultStateDir is $XDG_STATE_HOME/svmmctl/gitops, or ~/.local/state/svmmctl/gitops.
@@ -76,6 +76,7 @@ func gitopsCmd(args []string, stdout, stderr io.Writer, getenv func(string) stri
 		var once bool
 		extra, err := subFlags("gitops pull", args[1:], func(fs *flag.FlagSet) {
 			fs.StringVar(&p.repo, "repo", "", "")
+			fs.StringVar(&p.repoID, "repo-id", "", "")
 			fs.StringVar(&p.branch, "branch", "main", "")
 			fs.StringVar(&p.path, "path", ".", "")
 			fs.StringVar(&p.state, "state", defaultStateDir(getenv), "")
@@ -83,7 +84,7 @@ func gitopsCmd(args []string, stdout, stderr io.Writer, getenv func(string) stri
 			fs.BoolVar(&once, "once", false, "")
 		})
 		if err == nil {
-			err = checkPullArgs(extra, p.repo, p.branch, p.path, interval)
+			err = checkPullArgs(extra, p.repo, p.repoID, p.branch, p.path, interval)
 		}
 		if err != nil {
 			return usageError(stderr, err.Error())
@@ -98,7 +99,7 @@ func gitopsCmd(args []string, stdout, stderr io.Writer, getenv func(string) stri
 	}
 }
 
-func checkPullArgs(extra []string, repo, branch, path string, interval time.Duration) error {
+func checkPullArgs(extra []string, repo, repoID, branch, path string, interval time.Duration) error {
 	switch {
 	case len(extra) > 0:
 		return errors.New("gitops pull takes only flags")
@@ -106,6 +107,8 @@ func checkPullArgs(extra []string, repo, branch, path string, interval time.Dura
 		return errors.New("gitops pull needs -repo URL")
 	case strings.HasPrefix(repo, "-"):
 		return fmt.Errorf("-repo %q must not start with -", repo)
+	case !repoIDPattern.MatchString(repoID):
+		return fmt.Errorf("gitops pull needs -repo-id NAME, matching [a-z0-9-]+, not %q", repoID)
 	case branch == "" || strings.HasPrefix(branch, "-"):
 		return fmt.Errorf("-branch %q must not be empty or start with -", branch)
 	case filepath.IsAbs(path) || !filepath.IsLocal(filepath.Clean(path)):
@@ -212,8 +215,9 @@ func (p *puller) apply(stdout, stderr io.Writer, commit *string) int {
 	case repoID == "":
 		fmt.Fprintf(stderr, "svmmctl: no gitops.yaml (repo_id: NAME) at the root of %s: refusing to apply\n", p.path)
 		return exitRefused
-	case !repoIDPattern.MatchString(repoID):
-		fmt.Fprintf(stderr, "svmmctl: gitops.yaml in %s: repo_id %q must match [a-z0-9-]+\n", p.path, repoID)
+	case repoID != p.repoID:
+		// The repository must not choose whose workloads a prune deletes.
+		fmt.Fprintf(stderr, "svmmctl: gitops.yaml in %s says repo_id %q, but this puller is -repo-id %q: refusing to apply\n", p.path, repoID, p.repoID)
 		return exitRefused
 	}
 	src, err := loadWorkloads(dir)
@@ -221,7 +225,7 @@ func (p *puller) apply(stdout, stderr io.Writer, commit *string) int {
 		fmt.Fprintln(stderr, "svmmctl:", err)
 		return exitRefused
 	}
-	opts := reconcileOpts{manager: "gitops:" + repoID, prune: true, orphans: true}
+	opts := reconcileOpts{manager: "gitops:" + p.repoID, prune: true, orphans: true}
 	err = reconcile(p.c, stdout, stderr, false, src.Files, opts)
 	var exit *exitError
 	switch {

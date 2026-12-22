@@ -46,7 +46,7 @@ commands:
                               (default svmmctl) manages it; -force deletes another
                               manager's; a file in a gitops repository is refused
 
-  gitops pull -repo URL [-branch B] [-path DIR] [-state DIR] [-interval D] [-once]
+  gitops pull -repo URL -repo-id NAME [-branch B] [-path DIR] [-state DIR] [-interval D] [-once]
                               keep the branch (default main) applied as manager gitops:REPO_ID,
                               with pruning; DIR (default the repo root) holds gitops.yaml;
                               a round every D (default 1m), or one with -once;

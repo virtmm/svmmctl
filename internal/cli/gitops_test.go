@@ -22,7 +22,7 @@ func TestGitopsPullLoopStopsOnASignal(t *testing.T) {
 
 	done := make(chan int)
 	go func() {
-		code, _, _ := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-state", state, "-interval", "10ms")
+		code, _, _ := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state, "-interval", "10ms")
 		done <- code
 	}()
 	deadline := time.Now().Add(10 * time.Second)
@@ -52,14 +52,16 @@ func TestGitopsPullRefusesBadValues(t *testing.T) {
 	f := newFake()
 	env := fakeEnv(t, f)
 	for _, args := range [][]string{
-		{"-repo", "--upload-pack=touch /tmp/x"},
-		{"-repo", "r", "-branch", "--upload-pack=x"},
-		{"-repo", "r", "-branch", "a..b"},
-		{"-repo", "r", "-branch", "a:b"},
-		{"-repo", "r", "-path", "../x"},
-		{"-repo", "r", "-path", "/etc"},
-		{"-repo", "r", "-interval", "0s"},
-		{"-branch", "main"},
+		{"-repo", "--upload-pack=touch /tmp/x", "-repo-id", "lab"},
+		{"-repo", "r", "-repo-id", "lab", "-branch", "--upload-pack=x"},
+		{"-repo", "r", "-repo-id", "lab", "-branch", "a..b"},
+		{"-repo", "r", "-repo-id", "lab", "-branch", "a:b"},
+		{"-repo", "r", "-repo-id", "lab", "-path", "../x"},
+		{"-repo", "r", "-repo-id", "lab", "-path", "/etc"},
+		{"-repo", "r", "-repo-id", "lab", "-interval", "0s"},
+		{"-repo", "r"},
+		{"-repo", "r", "-repo-id", "Lab"},
+		{"-branch", "main", "-repo-id", "lab"},
 	} {
 		state := filepath.Join(t.TempDir(), "state")
 		code, _, _ := svmmctl(t, env, append(append([]string{"gitops", "pull"}, args...), "-state", state, "-once")...)
@@ -73,7 +75,7 @@ func TestGitopsPullKeepsTheTokenOfTheRepoURLOutOfSight(t *testing.T) {
 	f := newFake()
 	env := fakeEnv(t, f)
 	state := t.TempDir()
-	code, out, errs := svmmctl(t, env, "gitops", "pull", "-repo", "https://bot:s3cr3t@127.0.0.1:1/x.git", "-state", state, "-once")
+	code, out, errs := svmmctl(t, env, "gitops", "pull", "-repo", "https://bot:s3cr3t@127.0.0.1:1/x.git", "-repo-id", "lab", "-state", state, "-once")
 	b, _ := os.ReadFile(filepath.Join(state, "status.json"))
 	if code != 1 || strings.Contains(out+errs+string(b), "s3cr3t") || readStatus(t, state).Commit != "" {
 		t.Fatalf("code=%d out=%q err=%q status=%s", code, out, errs, b)

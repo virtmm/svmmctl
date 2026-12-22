@@ -75,7 +75,7 @@ func TestGitopsPullAppliesTheBranchAndPrunes(t *testing.T) {
 	first := push(t, work, "two vms")
 	f.seed(idC, "gitops:other", map[string]any{"name": "theirs"})
 
-	pull := []string{"gitops", "pull", "-repo", remote, "-branch", "main", "-path", "vms", "-state", state, "-once"}
+	pull := []string{"gitops", "pull", "-repo", remote, "-repo-id", "lab", "-branch", "main", "-path", "vms", "-state", state, "-once"}
 	code, out, errs := svmmctl(t, env, pull...)
 	if code != 0 || len(f.wl) != 3 || f.wl[idA].ManagedBy != "gitops:lab" || f.wl[idB].ManagedBy != "gitops:lab" {
 		t.Fatalf("first pull: code=%d store=%v out=%q err=%q", code, f.wl, out, errs)
@@ -110,7 +110,7 @@ func TestGitopsPullNeedsAGitopsFile(t *testing.T) {
 	push(t, work, "no gitops.yaml")
 	state := t.TempDir()
 
-	code, _, errs := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-state", state, "-once")
+	code, _, errs := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state, "-once")
 	if code != 5 || len(f.writes) != 0 || !strings.Contains(errs, "gitops.yaml") {
 		t.Fatalf("code=%d writes=%v err=%q", code, f.writes, errs)
 	}
@@ -137,7 +137,7 @@ func TestGitopsPullRefusesASecondPuller(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, _, errs := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-state", state, "-once")
+	code, _, errs := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state, "-once")
 	if code != 5 || len(f.writes) != 0 || !strings.Contains(errs, "another") {
 		t.Fatalf("code=%d writes=%v err=%q", code, f.writes, errs)
 	}
@@ -153,7 +153,7 @@ func TestGitopsPullServerDownIsRecorded(t *testing.T) {
 	commit := push(t, work, "one vm")
 	state := t.TempDir()
 
-	if code, _, _ := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-state", state, "-once"); code != 1 {
+	if code, _, _ := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state, "-once"); code != 1 {
 		t.Fatalf("code=%d", code)
 	}
 	if s := readStatus(t, state); s.Exit != 1 || s.Commit != commit {
@@ -164,5 +164,23 @@ func TestGitopsPullServerDownIsRecorded(t *testing.T) {
 func TestGitopsStatusWithoutARound(t *testing.T) {
 	if code, _, _ := svmmctl(t, func(string) string { return "" }, "gitops", "status", "-state", t.TempDir()); code != 1 {
 		t.Fatalf("code=%d", code)
+	}
+}
+
+// The repository must not choose whose workloads the prune deletes: a gitops.yaml that names
+// another repo_id than -repo-id refuses the round and touches nothing.
+func TestGitopsPullRefusesAnotherRepoID(t *testing.T) {
+	f := newFake()
+	env := fakeEnv(t, f)
+	remote, work := gitopsRepo(t)
+	writeFile(t, work, "gitops.yaml", "repo_id: other\n")
+	writeFile(t, work, "web.yaml", wlYAML(idA, "web", 1024))
+	push(t, work, "claims another repo")
+	f.seed(idC, "gitops:other", map[string]any{"name": "theirs"})
+	state := t.TempDir()
+
+	code, _, errs := svmmctl(t, env, "gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state, "-once")
+	if code != 5 || len(f.writes) != 0 || f.wl[idC] == nil || !strings.Contains(errs, "-repo-id") {
+		t.Fatalf("code=%d writes=%v err=%q", code, f.writes, errs)
 	}
 }
