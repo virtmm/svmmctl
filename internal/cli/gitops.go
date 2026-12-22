@@ -93,6 +93,7 @@ func gitopsCmd(args []string, stdout, stderr io.Writer, getenv func(string) stri
 			fmt.Fprintln(stderr, "svmmctl:", err)
 			return exitConfig
 		}
+		warnTokenFile(stderr, getenv)
 		return p.run(interval, once)
 	default:
 		return usageError(stderr, fmt.Sprintf("gitops: unknown command %q, use pull or status", args[0]))
