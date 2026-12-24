@@ -128,6 +128,9 @@ func checkPullArgs(extra []string, repo, repoID, branch, path string, interval t
 // run holds the lock on STATE and pulls once, or every interval until SIGINT or SIGTERM,
 // which also end a round in flight.
 func (p *puller) run(interval time.Duration, once bool) int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	p.ctx, p.c = ctx, p.c.WithContext(ctx)
 	if err := os.MkdirAll(p.state, 0o700); err != nil {
 		fmt.Fprintln(p.stderr, "svmmctl:", err)
 		return 1
@@ -142,13 +145,9 @@ func (p *puller) run(interval time.Duration, once bool) int {
 		fmt.Fprintf(p.stderr, "svmmctl: another puller runs on the state directory %s: %v\n", p.state, err)
 		return exitRefused
 	}
-	p.ctx = context.Background()
 	if once {
 		return p.round()
 	}
-	ctx, stop := signal.NotifyContext(p.ctx, syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	p.ctx, p.c = ctx, p.c.WithContext(ctx)
 	for {
 		if code := p.round(); code != 0 && ctx.Err() == nil {
 			fmt.Fprintf(p.stderr, "svmmctl: gitops round failed with exit %d, next in %s\n", code, interval)
@@ -203,14 +202,16 @@ func (p *puller) apply(stdout, stderr io.Writer, commit *string) int {
 	checkout := filepath.Join(p.state, "checkout")
 	head, err := p.sync(checkout)
 	if err != nil {
-		fmt.Fprintln(stderr, "svmmctl:", err)
-		return 1
+		return report(stderr, err)
 	}
 	*commit = head
 	dir, err := insideCheckout(checkout, p.path)
 	if err != nil {
 		fmt.Fprintln(stderr, "svmmctl:", err)
 		return exitRefused
+	}
+	if err := p.refuseSubmodules(checkout, dir); err != nil {
+		return report(stderr, err)
 	}
 	repoID, err := readGitOps(dir)
 	switch {
@@ -272,33 +273,97 @@ func isDir(p string) bool {
 	return err == nil && info.IsDir()
 }
 
-// sync clones the branch into checkout the first time, then fetches it and makes the checkout
-// hold that commit and nothing else. It returns the full hash of the commit checked out.
+// sync makes checkout hold the branch's commit and nothing else, and returns its full hash. A
+// checkout that a killed git left broken is made again, once.
 func (p *puller) sync(checkout string) (string, error) {
-	// A symlink is not a clone this puller made: RemoveAll drops the link, not its target.
-	if !isDir(checkout) || !isDir(filepath.Join(checkout, ".git")) {
+	if err := ownCheckout(checkout); err != nil {
+		return "", err
+	}
+	commit, broken, err := p.update(checkout)
+	if broken && p.ctx.Err() == nil {
 		if err := os.RemoveAll(checkout); err != nil {
 			return "", err
 		}
+		commit, _, err = p.update(checkout)
+	}
+	return commit, err
+}
+
+// ownCheckout refuses a checkout that this puller did not make: it is not ours to reset, clean or
+// remove. The marker is next to the checkout, where no commit can put one.
+func ownCheckout(checkout string) error {
+	marker := checkout + ".owner"
+	_, missing := os.Lstat(checkout)
+	info, unmarked := os.Lstat(marker)
+	switch {
+	case unmarked == nil && !info.Mode().IsRegular():
+		return &exitError{code: exitRefused, msg: fmt.Sprintf("%s is not a regular file: remove it, or use another -state", marker)}
+	case errors.Is(missing, os.ErrNotExist) && unmarked == nil:
+		return nil
+	case errors.Is(missing, os.ErrNotExist):
+		f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		return f.Close()
+	case missing != nil:
+		return missing
+	case unmarked != nil || !isDir(checkout):
+		return &exitError{code: exitRefused, msg: fmt.Sprintf("%s was not made by this version of svmmctl gitops pull: remove it, or use another -state", checkout)}
+	}
+	return nil
+}
+
+// update clones the branch into checkout when there is no clone, fetches it and checks it out.
+// broken says that a step failed that needs no remote, so the fault is in the checkout.
+func (p *puller) update(checkout string) (commit string, broken bool, err error) {
+	if !isDir(filepath.Join(checkout, ".git")) {
+		if err := os.RemoveAll(checkout); err != nil {
+			return "", false, err
+		}
 		if _, err := p.git("", "clone", "-q", "--branch", p.branch, "--single-branch", "--", p.repo, checkout); err != nil {
-			return "", err
-		}
-	} else {
-		if _, err := p.git(checkout, "remote", "set-url", "origin", p.repo); err != nil {
-			return "", err
-		}
-		if _, err := p.git(checkout, "fetch", "-q", "origin", p.branch); err != nil {
-			return "", err
-		}
-		if _, err := p.git(checkout, "reset", "-q", "--hard", "FETCH_HEAD"); err != nil {
-			return "", err
-		}
-		// reset leaves untracked and ignored files, and a workload file among them would be applied.
-		if _, err := p.git(checkout, "clean", "-q", "-ffdx"); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	return p.git(checkout, "rev-parse", "--verify", "HEAD^{commit}")
+	for _, args := range [][]string{
+		{"remote", "set-url", "origin", p.repo},
+		// The full name, after a clone too: a short one may be a tag.
+		{"fetch", "-q", "origin", "refs/heads/" + p.branch},
+		{"reset", "-q", "--hard", "FETCH_HEAD"},
+		// reset leaves untracked and ignored files, and a workload file among them would be applied.
+		{"clean", "-q", "-ffdx"},
+	} {
+		if _, err := p.git(checkout, args...); err != nil {
+			return "", args[0] != "fetch", err
+		}
+	}
+	commit, err = p.git(checkout, "rev-parse", "--verify", "HEAD^{commit}")
+	return commit, err != nil, err
+}
+
+// refuseSubmodules refuses a commit with a submodule at, under or above dir: it is an empty
+// directory in the checkout, so a prune would delete the workloads that are in it.
+func (p *puller) refuseSubmodules(checkout, dir string) error {
+	root, err := filepath.EvalSymlinks(checkout)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil {
+		return err
+	}
+	tree, err := p.git(checkout, "ls-tree", "-r", "-z", "HEAD")
+	if err != nil {
+		return err
+	}
+	within := func(p, dir string) bool { return dir == "." || p == dir || strings.HasPrefix(p, dir+"/") }
+	for _, entry := range strings.Split(tree, "\x00") {
+		meta, name, _ := strings.Cut(entry, "\t")
+		if strings.HasPrefix(meta, "160000 ") && (within(name, rel) || within(rel, name)) {
+			return &exitError{code: exitRefused, msg: fmt.Sprintf("%s is a submodule, whose files are not in the checkout: refusing to apply", name)}
+		}
+	}
+	return nil
 }
 
 // gitTimeout ends a git command that hangs, so a stalled fetch cannot hold the lock forever.
@@ -308,6 +373,11 @@ var gitTimeout = 10 * time.Minute
 // comes from a config cannot make git run a helper or read a local path. Tests that use local
 // remotes override it.
 var gitAllowProtocol = "https:ssh"
+
+// gitLocalEnv is what git rev-parse --local-env-vars prints: the variables that tie git to one repository.
+var gitLocalEnv = strings.Fields(`GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS
+	GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE
+	GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR`)
 
 // git runs git without a shell or a prompt; its messages never show the repo's credentials.
 // With a dir, git works on the repository in dir and on no other.
@@ -320,11 +390,11 @@ func (p *puller) git(dir string, args ...string) (string, error) {
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	// A transfer slower than 1 KB/s for a minute is dropped; the timeout covers the rest.
-	// An inherited GIT_DIR or GIT_WORK_TREE would point reset and clean at another repository, and
-	// so would git's search in the parents when dir/.git is broken.
+	// An inherited GIT_DIR or the like would point reset and clean at another repository, and so
+	// would git's search in the parents when dir/.git is broken.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		k, _, _ := strings.Cut(kv, "=")
-		return k == "GIT_DIR" || k == "GIT_WORK_TREE" || k == "GIT_INDEX_FILE"
+		return slices.Contains(gitLocalEnv, k)
 	})
 	if dir != "" {
 		cmd.Env = append(cmd.Env, "GIT_DIR=.git", "GIT_WORK_TREE=.")
@@ -334,8 +404,7 @@ func (p *puller) git(dir string, args ...string) (string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(strings.ReplaceAll(errb.String(), p.repo, redactRepo(p.repo)))
-		return "", fmt.Errorf("git %s: %v: %s", args[0], err, msg)
+		return "", fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(redactOutput(errb.String(), p.repo)))
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -352,6 +421,43 @@ func redactRepo(repo string) string {
 	}
 	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
 	return u.String()
+}
+
+// redactOutput takes the secrets of repo out of what git printed. git leaves the user part out of
+// a URL, so the whole URL may not be there: each secret is replaced on its own, as written and decoded.
+func redactOutput(text, repo string) string {
+	_, rest, isURL := strings.Cut(repo, "://")
+	if !isURL {
+		return text
+	}
+	u, err := url.Parse(repo)
+	if err != nil {
+		return "(git's message is left out: the -repo URL does not parse)"
+	}
+	_, fragment, _ := strings.Cut(rest, "#")
+	secrets := []string{u.RawQuery, fragment, u.Fragment}
+	for _, param := range strings.Split(u.RawQuery, "&") {
+		_, value, _ := strings.Cut(param, "=")
+		decoded, _ := url.QueryUnescape(value)
+		secrets = append(secrets, value, decoded)
+	}
+	if u.User != nil {
+		authority := strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune("/?#", r) })[0]
+		user, password, _ := strings.Cut(authority[:strings.LastIndex(authority, "@")], ":")
+		decoded, _ := u.User.Password()
+		secrets = append(secrets, password, decoded)
+		if u.Scheme != "ssh" { // over https the user may be the token
+			secrets = append(secrets, user, u.User.Username())
+		}
+	}
+	secrets = slices.DeleteFunc(secrets, func(s string) bool { return s == "" })
+	// The longest first: a short secret may be part of a longer one.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	pairs := []string{repo, redactRepo(repo)}
+	for _, s := range secrets {
+		pairs = append(pairs, s, "***")
+	}
+	return strings.NewReplacer(pairs...).Replace(text)
 }
 
 func writeStatus(state string, st *gitopsStatus) error {

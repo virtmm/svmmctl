@@ -137,7 +137,7 @@ vms/
 at the workloads of another repository. Each round fetches the branch into a
 disposable checkout and applies the directory as `apply -prune` would, so a file removed from git
 deletes its workload; workloads of other managers are left alone. A missing or bad `gitops.yaml`
-refuses the round.
+refuses the round, and so does a submodule in that directory: its files are not in the checkout.
 
 ```
 svmmctl gitops pull -repo https://git.example.com/infra/vms.git -repo-id lab -branch main -path vms -once
@@ -145,8 +145,10 @@ svmmctl gitops status
 ```
 
 Without `-once` a round runs every `-interval` (default `1m`) until SIGINT or SIGTERM, which
-also stop a round in flight (it is recorded as failed, and the next start finishes the work). The state
-directory (`-state`, default `$XDG_STATE_HOME/svmmctl/gitops`) holds the checkout, a lock (one puller
+also stop a round in flight (it is recorded as failed, `-once` exits 1, and the next start finishes the
+work). The state directory (`-state`, default `$XDG_STATE_HOME/svmmctl/gitops`) holds `checkout`,
+which each round resets and cleans, `checkout.owner`, which says that the puller made it (a `checkout`
+without it is refused with exit 5 and left alone), a lock (one puller
 per state directory: a second one exits 5) and `status.json`, the last round, which
 `svmmctl gitops status` prints without a server or a token. Git runs as the `git` binary, with the
 credentials it already knows, and only over `https` or `ssh` (`GIT_ALLOW_PROTOCOL=https:ssh`: no `file:` path, no `git://`, no `ext::` helper); user and password in `-repo` are left out of output and status.

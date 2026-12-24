@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,5 +71,32 @@ func TestGitRefusesFileRemotesByDefault(t *testing.T) {
 	gitAllowProtocol = "https:ssh"
 	if _, err := (&puller{ctx: context.Background()}).git("", "clone", "-q", remote, filepath.Join(t.TempDir(), "c")); err == nil {
 		t.Fatal("git cloned a file: remote")
+	}
+}
+
+// git drops the user part from the URLs it prints, so each secret must go on its own too.
+func TestGitOutputHidesEverySecretOfTheURL(t *testing.T) {
+	say := func(repo, msg string) string {
+		_, err := (&puller{ctx: context.Background(), repo: repo}).git("", "-c", fmt.Sprintf("alias.say=!echo \"%s\" >&2; exit 1", msg), "say")
+		if err == nil {
+			t.Fatal("say must fail")
+		}
+		return err.Error()
+	}
+	got := say("https://usertok:p%40sstok@h.example/x.git?private_token=qu%2Btok&ref=other#fragtok",
+		"cannot access https://h.example/x.git?private_token=qu%2Btok/ and qu+tok, other, #fragtok, usertok, p%40sstok, p@sstok")
+	for _, secret := range []string{"qu%2Btok", "qu+tok", "other", "fragtok", "usertok", "sstok"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("%s is in %q", secret, got)
+		}
+	}
+	if !strings.Contains(got, "cannot access https://h.example/x.git") {
+		t.Errorf("the message is lost: %q", got)
+	}
+	if got := say("https://u:p@h.example/x%zz.git?t=tok", "https://h.example/x%zz.git?t=tok/"); strings.Contains(got, "tok") {
+		t.Errorf("a URL that does not parse: %q", got)
+	}
+	if got := say("ssh://git@h.example/x.git", "git@h.example: Permission denied"); !strings.Contains(got, "git@h.example: Permission") {
+		t.Errorf("an ssh user is no secret: %q", got)
 	}
 }
