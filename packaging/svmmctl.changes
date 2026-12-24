@@ -1,0 +1,5 @@
+-------------------------------------------------------------------
+Thu Dec 24 10:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.9.1: first package, same version as the server. whoami, clusters, hosts,
+  vms, vm show, the power actions, command and api work.
