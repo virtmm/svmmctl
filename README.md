@@ -10,7 +10,7 @@ pools and volumes, networks, commands and their results, users and tokens, the a
 
 The only thing left out is what the API leaves out: the graphical and serial consoles.
 
-> **Status: early.** `whoami`, `api`, `clusters`, `hosts`, `vms`, `vm show`, the power actions and
+> **Status: early (version 0.9.1, the server's version).** `whoami`, `api`, `clusters`, `hosts`, `vms`, `vm show`, the power actions and
 > `command` work; the others follow. This page says what `svmmctl` is meant to be, so that the next
 > commands follow it.
 
@@ -52,6 +52,7 @@ svmmctl api GET /vms                 # any API call: method, path and, when it t
 
 Most changes are asynchronous: the server answers `202` with a command, and the command's result comes
 later. `svmmctl` prints the command and, when asked to, waits until it is `ok`, `error` or `timeout`.
+A `403` is also what a token below the needed role gets: sharing a host directory with a VM and attaching a disk by path need an administrator token (server 0.9.1 and later), as raw XML does.
 Errors from the server (`401`, `403`, `404`, `409`, `422`, `503`) are shown with the server's message
 (for a `422`, also the fields it refused), and the exit status is not zero:
 
