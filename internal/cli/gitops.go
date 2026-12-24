@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -262,10 +263,17 @@ func insideCheckout(checkout, path string) (string, error) {
 	return dir, nil
 }
 
-// sync clones the branch into checkout the first time, then fetches it and resets to it.
-// It returns the full hash of the commit checked out.
+// isDir says whether p is a directory itself, not a symlink to one.
+func isDir(p string) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.IsDir()
+}
+
+// sync clones the branch into checkout the first time, then fetches it and makes the checkout
+// hold that commit and nothing else. It returns the full hash of the commit checked out.
 func (p *puller) sync(checkout string) (string, error) {
-	if _, err := os.Stat(filepath.Join(checkout, ".git")); err != nil {
+	// A symlink is not a clone this puller made: RemoveAll drops the link, not its target.
+	if !isDir(checkout) || !isDir(filepath.Join(checkout, ".git")) {
 		if err := os.RemoveAll(checkout); err != nil {
 			return "", err
 		}
@@ -282,11 +290,14 @@ func (p *puller) sync(checkout string) (string, error) {
 		if _, err := p.git(checkout, "reset", "-q", "--hard", "FETCH_HEAD"); err != nil {
 			return "", err
 		}
+		// reset leaves untracked and ignored files, and a workload file among them would be applied.
+		if _, err := p.git(checkout, "clean", "-q", "-ffdx"); err != nil {
+			return "", err
+		}
 	}
 	return p.git(checkout, "rev-parse", "--verify", "HEAD^{commit}")
 }
 
-// git runs git without a shell or a prompt; its messages never show the repo's credentials.
 // gitTimeout ends a git command that hangs, so a stalled fetch cannot hold the lock forever.
 var gitTimeout = 10 * time.Minute
 
@@ -295,6 +306,8 @@ var gitTimeout = 10 * time.Minute
 // remotes override it.
 var gitAllowProtocol = "https:ssh"
 
+// git runs git without a shell or a prompt; its messages never show the repo's credentials.
+// With a dir, git works on the repository in dir and on no other.
 func (p *puller) git(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
@@ -302,7 +315,16 @@ func (p *puller) git(dir string, args ...string) (string, error) {
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	// A transfer slower than 1 KB/s for a minute is dropped; the timeout covers the rest.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "GIT_ALLOW_PROTOCOL="+gitAllowProtocol,
+	// An inherited GIT_DIR or GIT_WORK_TREE would point reset and clean at another repository, and
+	// so would git's search in the parents when dir/.git is broken.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return k == "GIT_DIR" || k == "GIT_WORK_TREE" || k == "GIT_INDEX_FILE"
+	})
+	if dir != "" {
+		cmd.Env = append(cmd.Env, "GIT_DIR=.git", "GIT_WORK_TREE=.")
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "GIT_ALLOW_PROTOCOL="+gitAllowProtocol,
 		"GIT_HTTP_LOW_SPEED_LIMIT=1000", "GIT_HTTP_LOW_SPEED_TIME=60")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -317,6 +339,9 @@ func (p *puller) git(dir string, args ...string) (string, error) {
 // reaches output or status.json.
 func redactRepo(repo string) string {
 	u, err := url.Parse(repo)
+	if err != nil && strings.Contains(repo, "://") {
+		return "(a URL that does not parse)" // it may hold a password anywhere
+	}
 	if err != nil || (u.User == nil && u.RawQuery == "" && u.Fragment == "") {
 		return repo
 	}

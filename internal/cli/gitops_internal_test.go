@@ -24,6 +24,8 @@ func TestRedactRepoDropsEveryCredentialPlace(t *testing.T) {
 		"https://git.example.com/x.git#tok":               "https://git.example.com/x.git",
 		"https://git.example.com/x.git":                   "https://git.example.com/x.git",
 		"/srv/git/x.git":                                  "/srv/git/x.git",
+		"git@git.example.com:infra/x.git":                 "git@git.example.com:infra/x.git",
+		"https://u:tok@git.example.com/x%zz.git":          "(a URL that does not parse)",
 	} {
 		if got := redactRepo(in); got != want {
 			t.Errorf("redactRepo(%q) = %q, want %q", in, got, want)
@@ -54,7 +56,7 @@ func TestGitRefusesFileRemotesByDefault(t *testing.T) {
 	old := gitAllowProtocol
 	defer func() { gitAllowProtocol = old }()
 	gitAllowProtocol = "https:ssh"
-	if _, err := (&puller{}).git(t.TempDir(), "clone", "-q", remote, filepath.Join(t.TempDir(), "c")); err == nil {
+	if _, err := (&puller{}).git("", "clone", "-q", remote, filepath.Join(t.TempDir(), "c")); err == nil {
 		t.Fatal("git cloned a file: remote")
 	}
 }

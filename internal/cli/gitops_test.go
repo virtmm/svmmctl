@@ -71,6 +71,15 @@ func TestGitopsPullRefusesBadValues(t *testing.T) {
 	}
 }
 
+func TestGitopsPullHidesTheTokenOfAURLThatDoesNotParse(t *testing.T) {
+	state := t.TempDir()
+	code, out, errs := svmmctl(t, fakeEnv(t, newFake()), "gitops", "pull", "-repo", "https://bot:s3cr3t@127.0.0.1:1/x%zz.git", "-repo-id", "lab", "-state", state, "-once")
+	b, _ := os.ReadFile(filepath.Join(state, "status.json"))
+	if code != 1 || strings.Contains(out+errs+string(b), "s3cr3t") {
+		t.Fatalf("code=%d out=%q err=%q status=%s", code, out, errs, b)
+	}
+}
+
 func TestGitopsPullKeepsTheTokenOfTheRepoURLOutOfSight(t *testing.T) {
 	f := newFake()
 	env := fakeEnv(t, f)
@@ -83,5 +92,63 @@ func TestGitopsPullKeepsTheTokenOfTheRepoURLOutOfSight(t *testing.T) {
 	code, out, _ = svmmctl(t, func(string) string { return "" }, "-o", "json", "gitops", "status", "-state", state)
 	if code != 0 || !strings.Contains(out, `"repo": "https://127.0.0.1:1/x.git"`) {
 		t.Fatalf("status -o json: code=%d out=%q", code, out)
+	}
+}
+
+// oneVM pushes a repository with idA and returns the pull command for it.
+func oneVM(t *testing.T, state string) (work string, pull []string) {
+	t.Helper()
+	remote, work := gitopsRepo(t)
+	writeFile(t, work, "gitops.yaml", "repo_id: lab\n")
+	writeFile(t, work, "web.yaml", wlYAML(idA, "web", 1024))
+	writeFile(t, work, ".gitignore", "ignored.yaml\n")
+	push(t, work, "one vm")
+	return work, []string{"gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state}
+}
+
+// Only what the commit holds is applied: files left in the reused checkout are not.
+func TestGitopsPullDropsFilesThatAreNotInTheCommit(t *testing.T) {
+	f := newFake()
+	env := fakeEnv(t, f)
+	state := t.TempDir()
+	_, pull := oneVM(t, state)
+	pull = append(pull, "-once")
+	if code, _, errs := svmmctl(t, env, pull...); code != 0 {
+		t.Fatalf("first pull: %d %s", code, errs)
+	}
+	checkout := filepath.Join(state, "checkout")
+	writeFile(t, checkout, "old.yaml", wlYAML(idB, "old", 1024))
+	writeFile(t, checkout, "ignored.yaml", wlYAML(idC, "ignored", 1024))
+	writeFile(t, checkout, "nested/x.yaml", wlYAML("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee", "nested", 1024))
+	git(t, filepath.Join(checkout, "nested"), "init", "-q")
+	if code, out, errs := svmmctl(t, env, pull...); code != 0 || len(f.wl) != 1 {
+		t.Fatalf("second pull: code=%d store=%v out=%q err=%q", code, f.wl, out, errs)
+	}
+}
+
+// The puller cleans its own checkout and nothing else, whatever GIT_DIR it inherits and wherever
+// a symlink in the state directory points.
+func TestGitopsPullCleansOnlyItsCheckout(t *testing.T) {
+	f := newFake()
+	env := fakeEnv(t, f)
+	state := t.TempDir()
+	_, pull := oneVM(t, state)
+	pull = append(pull, "-once")
+
+	other := t.TempDir()
+	git(t, other, "clone", "-q", pull[3], ".")
+	mine := writeFile(t, other, "mine.txt", "not committed")
+	if err := os.Symlink(other, filepath.Join(state, "checkout")); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	for range 2 {
+		if code, out, errs := svmmctl(t, env, pull...); code != 0 || len(f.wl) != 1 {
+			t.Fatalf("pull: code=%d out=%q err=%q", code, out, errs)
+		}
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatalf("a file outside the checkout is gone: %v", err)
 	}
 }
