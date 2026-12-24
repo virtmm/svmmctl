@@ -32,6 +32,21 @@ type Client struct {
 	base  *url.URL
 	token string
 	http  *http.Client
+	ctx   context.Context // bounds Do and DoHeader; nil means no bound
+}
+
+// WithContext returns a client whose requests all end with ctx.
+func (c *Client) WithContext(ctx context.Context) *Client {
+	bound := *c
+	bound.ctx = ctx
+	return &bound
+}
+
+func (c *Client) context() context.Context {
+	if c.ctx == nil {
+		return context.Background()
+	}
+	return c.ctx
 }
 
 // maxBody is the largest answer read; a bigger one is an error rather than cut short.
@@ -176,7 +191,7 @@ func CheckPath(p string) error {
 // Answers of 300 or more come back as *APIError; redirects are never followed. p is an escaped
 // path (see CheckPath): it is sent as written, not escaped a second time.
 func (c *Client) Do(method, p string, body []byte) ([]byte, error) {
-	return c.do(context.Background(), method, p, body, nil)
+	return c.do(c.context(), method, p, body, nil)
 }
 
 // DoContext is Do bounded by ctx, for a caller with its own deadline.
@@ -187,7 +202,7 @@ func (c *Client) DoContext(ctx context.Context, method, p string, body []byte) (
 // DoHeader is Do with extra request headers, such as If-Match. They cannot replace
 // Authorization, Accept or Content-Type.
 func (c *Client) DoHeader(method, p string, body []byte, header http.Header) ([]byte, error) {
-	return c.do(context.Background(), method, p, body, header)
+	return c.do(c.context(), method, p, body, header)
 }
 
 func (c *Client) do(ctx context.Context, method, p string, body []byte, header http.Header) ([]byte, error) {

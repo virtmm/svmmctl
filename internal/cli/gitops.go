@@ -40,6 +40,7 @@ type gitopsStatus struct {
 type puller struct {
 	repo, repoID, branch, path, state string
 	c                                 *client.Client
+	ctx                               context.Context // ends the git commands of a round; c has it too
 	stdout, stderr                    io.Writer
 }
 
@@ -124,7 +125,8 @@ func checkPullArgs(extra []string, repo, repoID, branch, path string, interval t
 	return nil
 }
 
-// run holds the lock on STATE and pulls once, or every interval until SIGINT or SIGTERM.
+// run holds the lock on STATE and pulls once, or every interval until SIGINT or SIGTERM,
+// which also end a round in flight.
 func (p *puller) run(interval time.Duration, once bool) int {
 	if err := os.MkdirAll(p.state, 0o700); err != nil {
 		fmt.Fprintln(p.stderr, "svmmctl:", err)
@@ -140,18 +142,19 @@ func (p *puller) run(interval time.Duration, once bool) int {
 		fmt.Fprintf(p.stderr, "svmmctl: another puller runs on the state directory %s: %v\n", p.state, err)
 		return exitRefused
 	}
+	p.ctx = context.Background()
 	if once {
 		return p.round()
 	}
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sig)
+	ctx, stop := signal.NotifyContext(p.ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	p.ctx, p.c = ctx, p.c.WithContext(ctx)
 	for {
-		if code := p.round(); code != 0 {
+		if code := p.round(); code != 0 && ctx.Err() == nil {
 			fmt.Fprintf(p.stderr, "svmmctl: gitops round failed with exit %d, next in %s\n", code, interval)
 		}
 		select {
-		case <-sig:
+		case <-ctx.Done():
 			return 0
 		case <-time.After(interval):
 		}
@@ -309,9 +312,11 @@ var gitAllowProtocol = "https:ssh"
 // git runs git without a shell or a prompt; its messages never show the repo's credentials.
 // With a dir, git works on the repository in dir and on no other.
 func (p *puller) git(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	ctx, cancel := context.WithTimeout(p.ctx, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
+	// SIGTERM lets a clone remove its half-made checkout; WaitDelay kills a git that stays.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	// A transfer slower than 1 KB/s for a minute is dropped; the timeout covers the rest.

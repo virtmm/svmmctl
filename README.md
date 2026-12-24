@@ -144,7 +144,8 @@ svmmctl gitops pull -repo https://git.example.com/infra/vms.git -repo-id lab -br
 svmmctl gitops status
 ```
 
-Without `-once` a round runs every `-interval` (default `1m`) until SIGINT or SIGTERM. The state
+Without `-once` a round runs every `-interval` (default `1m`) until SIGINT or SIGTERM, which
+also stop a round in flight (it is recorded as failed, and the next start finishes the work). The state
 directory (`-state`, default `$XDG_STATE_HOME/svmmctl/gitops`) holds the checkout, a lock (one puller
 per state directory: a second one exits 5) and `status.json`, the last round, which
 `svmmctl gitops status` prints without a server or a token. Git runs as the `git` binary, with the

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -39,11 +40,21 @@ func TestAHungGitIsEnded(t *testing.T) {
 	defer func() { gitTimeout = old }()
 	start := time.Now()
 	// `git -c alias.hang='!sleep 30' hang` stands in for a stalled fetch.
-	if _, err := (&puller{}).git(t.TempDir(), "-c", "alias.hang=!sleep 30", "hang"); err == nil {
+	if _, err := (&puller{ctx: context.Background()}).git(t.TempDir(), "-c", "alias.hang=!sleep 30", "hang"); err == nil {
 		t.Fatal("a hung git must fail")
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Fatalf("took %s", time.Since(start))
+	}
+}
+
+// The context of the puller, which a signal ends, ends a git that hangs long before gitTimeout.
+func TestGitEndsWithTheContext(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := (&puller{ctx: ctx}).git(t.TempDir(), "-c", "alias.hang=!sleep 30", "hang"); err == nil || time.Since(start) > 10*time.Second {
+		t.Fatalf("err=%v after %s", err, time.Since(start))
 	}
 }
 
@@ -56,7 +67,7 @@ func TestGitRefusesFileRemotesByDefault(t *testing.T) {
 	old := gitAllowProtocol
 	defer func() { gitAllowProtocol = old }()
 	gitAllowProtocol = "https:ssh"
-	if _, err := (&puller{}).git("", "clone", "-q", remote, filepath.Join(t.TempDir(), "c")); err == nil {
+	if _, err := (&puller{ctx: context.Background()}).git("", "clone", "-q", remote, filepath.Join(t.TempDir(), "c")); err == nil {
 		t.Fatal("git cloned a file: remote")
 	}
 }

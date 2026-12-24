@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,5 +151,45 @@ func TestGitopsPullCleansOnlyItsCheckout(t *testing.T) {
 	}
 	if _, err := os.Stat(mine); err != nil {
 		t.Fatalf("a file outside the checkout is gone: %v", err)
+	}
+}
+
+// A signal ends a round that waits for the server; no other write is sent.
+func TestASignalStopsTheRoundInFlight(t *testing.T) {
+	f := newFake()
+	puts := make(chan struct{}, 10)
+	release := make(chan struct{})
+	getenv := env(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PUT" {
+			puts <- struct{}{}
+			<-release
+		}
+		f.ServeHTTP(w, r)
+	})
+	t.Cleanup(func() { close(release) }) // before the server's own Close
+	work, pull := oneVM(t, t.TempDir())
+	writeFile(t, work, "db.yaml", wlYAML(idB, "db", 1024))
+	push(t, work, "two vms")
+
+	done := make(chan int, 1)
+	go func() {
+		code, _, _ := svmmctl(t, getenv, pull...)
+		done <- code
+	}()
+	select {
+	case <-puts:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no PUT")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 || len(puts) != 0 {
+			t.Fatalf("code=%d, %d more writes", code, len(puts))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the round went on after SIGTERM")
 	}
 }
