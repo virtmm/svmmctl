@@ -184,3 +184,24 @@ func TestGitopsPullRefusesAnotherRepoID(t *testing.T) {
 		t.Fatalf("code=%d writes=%v err=%q", code, f.writes, errs)
 	}
 }
+
+// A repository with only its marker is refused, also when it owns nothing yet, and so is a
+// marker below the root.
+func TestGitopsPullRefusesNoWorkloadsAndANestedMarker(t *testing.T) {
+	f := newFake()
+	env := fakeEnv(t, f)
+	remote, work := gitopsRepo(t)
+	state := t.TempDir()
+	pull := []string{"gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state, "-once"}
+	writeFile(t, work, "gitops.yaml", "repo_id: lab\n")
+	push(t, work, "only the marker")
+	if code, _, errs := svmmctl(t, env, pull...); code != 5 || !strings.Contains(errs, "no workload files") {
+		t.Fatalf("only the marker: code=%d err=%q", code, errs)
+	}
+	writeFile(t, work, "web.yaml", wlYAML(idA, "web", 1024))
+	writeFile(t, work, "sub/gitops.yaml", "repo_id: other\n")
+	push(t, work, "a marker below the root")
+	if code, _, errs := svmmctl(t, env, pull...); code != 5 || len(f.writes) != 0 || !strings.Contains(errs, "sub/gitops.yaml") {
+		t.Fatalf("a marker below the root: code=%d writes=%v err=%q", code, f.writes, errs)
+	}
+}
