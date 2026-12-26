@@ -154,3 +154,21 @@ func TestConfigErrorsAreConfigErrors(t *testing.T) {
 		t.Fatalf("err = %v, want a ConfigError", err)
 	}
 }
+
+func TestDoHeaderSendsHeadersButKeepsTheToken(t *testing.T) {
+	cfg := server(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-Match") != `"3"` || r.Header.Get("Authorization") != "Bearer svmm_id_secret" {
+			http.Error(w, "bad headers", 400)
+			return
+		}
+		io.WriteString(w, `{}`)
+	})
+	c, err := client.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := http.Header{"If-Match": {`"3"`}, "authorization": {"Bearer other"}}
+	if _, err := c.DoHeader("PUT", "/workloads/x", []byte(`{}`), h); err != nil {
+		t.Fatal(err)
+	}
+}

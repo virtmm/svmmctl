@@ -176,11 +176,21 @@ func CheckPath(p string) error {
 // Answers of 300 or more come back as *APIError; redirects are never followed. p is an escaped
 // path (see CheckPath): it is sent as written, not escaped a second time.
 func (c *Client) Do(method, p string, body []byte) ([]byte, error) {
-	return c.DoContext(context.Background(), method, p, body)
+	return c.do(context.Background(), method, p, body, nil)
 }
 
 // DoContext is Do bounded by ctx, for a caller with its own deadline.
 func (c *Client) DoContext(ctx context.Context, method, p string, body []byte) ([]byte, error) {
+	return c.do(ctx, method, p, body, nil)
+}
+
+// DoHeader is Do with extra request headers, such as If-Match. They cannot replace
+// Authorization, Accept or Content-Type.
+func (c *Client) DoHeader(method, p string, body []byte, header http.Header) ([]byte, error) {
+	return c.do(context.Background(), method, p, body, header)
+}
+
+func (c *Client) do(ctx context.Context, method, p string, body []byte, header http.Header) ([]byte, error) {
 	if err := CheckPath(p); err != nil {
 		return nil, err
 	}
@@ -200,6 +210,9 @@ func (c *Client) DoContext(ctx context.Context, method, p string, body []byte) (
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range header {
+		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")

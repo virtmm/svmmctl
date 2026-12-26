@@ -97,3 +97,14 @@ func TestConfigErrorsExitThree(t *testing.T) {
 		}
 	}
 }
+
+// The usage text has one exit-status block, and it matches the constants.
+func TestUsageHasOneExitStatusBlock(t *testing.T) {
+	_, out, _ := run(t, func(string) string { return "" }, "", "help")
+	if n := strings.Count(out, "exit status:"); n != 1 {
+		t.Fatalf("%d exit status blocks", n)
+	}
+	if !strings.Contains(out, "5 refused") || strings.Contains(out, "3 refused") {
+		t.Fatalf("exit codes do not match:\n%s", out)
+	}
+}
