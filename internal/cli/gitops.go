@@ -321,14 +321,15 @@ func (p *puller) update(checkout string) (commit string, broken bool, err error)
 		if err := os.RemoveAll(checkout); err != nil {
 			return "", false, err
 		}
-		if _, err := p.git("", "clone", "-q", "--branch", p.branch, "--single-branch", "--", p.repo, checkout); err != nil {
+		if _, err := p.git("", "clone", "-q", "--origin", "origin", "--branch", p.branch, "--single-branch", "--", p.repo, checkout); err != nil {
 			return "", false, err
 		}
 	}
 	for _, args := range [][]string{
 		{"remote", "set-url", "origin", p.repo},
 		// The full name, after a clone too: a short one may be a tag.
-		{"fetch", "-q", "origin", "refs/heads/" + p.branch},
+		// Only FETCH_HEAD is written: a lock that a killed fetch left on another ref is in no way.
+		{"fetch", "-q", "--refmap=", "--no-tags", "origin", "refs/heads/" + p.branch},
 		{"reset", "-q", "--hard", "FETCH_HEAD"},
 		// reset leaves untracked and ignored files, and a workload file among them would be applied.
 		{"clean", "-q", "-ffdx"},
@@ -384,7 +385,10 @@ var gitLocalEnv = strings.Fields(`GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GI
 func (p *puller) git(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(p.ctx, gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
+	// Where the host has core.symlinks=false, a link would be a file with a path in it, and the
+	// checks that refuse links would not see it. A sparse checkout leaves files out, and a prune
+	// would delete their workloads.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.symlinks=true", "-c", "core.sparseCheckout=false"}, args...)...)
 	// SIGTERM lets a clone remove its half-made checkout; WaitDelay kills a git that stays.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Second

@@ -205,3 +205,103 @@ func TestGitopsPullRefusesNoWorkloadsAndANestedMarker(t *testing.T) {
 		t.Fatalf("a marker below the root: code=%d writes=%v err=%q", code, f.writes, errs)
 	}
 }
+
+// The git configuration of the host must not change what a round sees or whether it works.
+func TestGitopsPullWithTheGitConfigurationOfTheHost(t *testing.T) {
+	config := func(t *testing.T, text string) {
+		t.Setenv("GIT_CONFIG_GLOBAL", writeFile(t, t.TempDir(), "gitconfig", text))
+	}
+	round := func(t *testing.T, f *fakeServer, remote, state string) (int, string) {
+		code, _, errs := svmmctl(t, fakeEnv(t, f), "gitops", "pull", "-repo", remote, "-repo-id", "lab", "-path", "vms", "-state", state, "-once")
+		return code, errs
+	}
+
+	t.Run("core.symlinks=false", func(t *testing.T) {
+		f := newFake()
+		f.seed(idB, "gitops:lab", map[string]any{"name": "db"})
+		remote, work := gitopsRepo(t)
+		writeFile(t, work, "vms/gitops.yaml", "repo_id: lab\n")
+		writeFile(t, work, "vms/web.yaml", wlYAML(idA, "web", 1024))
+		writeFile(t, work, "elsewhere/db.yaml", wlYAML(idB, "db", 1024))
+		if err := os.Symlink("../elsewhere", filepath.Join(work, "vms/db")); err != nil {
+			t.Skip(err)
+		}
+		push(t, work, "a linked directory")
+		config(t, "[core]\n\tsymlinks = false\n")
+		code, errs := round(t, f, remote, t.TempDir())
+		if code != 5 || f.wl[idB] == nil || !strings.Contains(errs, "symlink") {
+			t.Fatalf("code=%d store=%v err=%q", code, f.wl, errs)
+		}
+	})
+
+	t.Run("core.sparseCheckout", func(t *testing.T) {
+		f := newFake()
+		f.seed(idB, "gitops:lab", map[string]any{"name": "db"})
+		remote, work := gitopsRepo(t)
+		writeFile(t, work, "vms/gitops.yaml", "repo_id: lab\n")
+		writeFile(t, work, "vms/web.yaml", wlYAML(idA, "web", 1024))
+		writeFile(t, work, "vms/dbs/db.yaml", wlYAML(idB, "db", 1024))
+		push(t, work, "two vms")
+		template := t.TempDir()
+		writeFile(t, template, "info/sparse-checkout", "/*\n!/vms/dbs/\n")
+		config(t, "[core]\n\tsparseCheckout = true\n[init]\n\ttemplateDir = "+template+"\n")
+		if code, errs := round(t, f, remote, t.TempDir()); code != 0 || f.wl[idA] == nil || f.wl[idB] == nil {
+			t.Fatalf("code=%d store=%v err=%q", code, f.wl, errs)
+		}
+	})
+
+	t.Run("clone.defaultRemoteName", func(t *testing.T) {
+		f := newFake()
+		remote, work := gitopsRepo(t)
+		writeFile(t, work, "vms/gitops.yaml", "repo_id: lab\n")
+		writeFile(t, work, "vms/web.yaml", wlYAML(idA, "web", 1024))
+		push(t, work, "one vm")
+		config(t, "[clone]\n\tdefaultRemoteName = upstream\n")
+		if code, errs := round(t, f, remote, t.TempDir()); code != 0 || f.wl[idA] == nil {
+			t.Fatalf("code=%d store=%v err=%q", code, f.wl, errs)
+		}
+	})
+}
+
+// A fetch that was killed can leave the lock of the remote's branch or of a tag.
+func TestGitopsPullWorksWithTheLocksOfAnInterruptedFetch(t *testing.T) {
+	f := newFake()
+	remote, work := gitopsRepo(t)
+	writeFile(t, work, "gitops.yaml", "repo_id: lab\n")
+	writeFile(t, work, "web.yaml", wlYAML(idA, "web", 1024))
+	push(t, work, "one vm")
+	state := t.TempDir()
+	pull := []string{"gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", state, "-once"}
+	if code, _, errs := svmmctl(t, fakeEnv(t, f), pull...); code != 0 {
+		t.Fatalf("code=%d err=%q", code, errs)
+	}
+	found, _ := filepath.Glob(filepath.Join(state, "*", ".git"))
+	if len(found) != 1 {
+		t.Fatalf("checkouts: %v", found)
+	}
+	writeFile(t, found[0], "refs/remotes/origin/main.lock", "")
+	writeFile(t, found[0], "refs/tags/v1.lock", "")
+	writeFile(t, work, "web.yaml", wlYAML(idA, "web", 2048))
+	want := push(t, work, "resize")
+	git(t, work, "tag", "v1")
+	git(t, work, "push", "-q", "origin", "v1")
+	code, _, errs := svmmctl(t, fakeEnv(t, f), pull...)
+	if code != 0 || readStatus(t, state).Commit != want || f.wl[idA].Spec["memory_mib"] != float64(2048) {
+		t.Fatalf("code=%d err=%q", code, errs)
+	}
+}
+
+// All of gitops.yaml counts: a second document is a mistake, not something to skip.
+func TestGitopsPullRefusesAGitopsFileWithMoreThanOneDocument(t *testing.T) {
+	for name, more := range map[string]string{"another id": "---\nrepo_id: other\n", "malformed": "---\n{\n"} {
+		f := newFake()
+		remote, work := gitopsRepo(t)
+		writeFile(t, work, "gitops.yaml", "repo_id: lab\n"+more)
+		writeFile(t, work, "web.yaml", wlYAML(idA, "web", 1024))
+		push(t, work, name)
+		code, _, errs := svmmctl(t, fakeEnv(t, f), "gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", t.TempDir(), "-once")
+		if code != 5 || len(f.writes) != 0 || !strings.Contains(errs, "gitops.yaml") {
+			t.Errorf("%s: code=%d writes=%v err=%q", name, code, f.writes, errs)
+		}
+	}
+}

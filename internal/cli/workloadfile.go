@@ -217,8 +217,8 @@ func readGitOps(dir string) (string, error) {
 		var g struct {
 			RepoID string `yaml:"repo_id"`
 		}
-		if err := yaml.Unmarshal(b, &g); err != nil || g.RepoID == "" {
-			return "", fmt.Errorf("%s: needs repo_id: NAME", p)
+		if err := decodeOne(b, &g, false); err != nil || g.RepoID == "" {
+			return "", fmt.Errorf("%s: needs one YAML document with repo_id: NAME", p)
 		}
 		return g.RepoID, nil
 	}
