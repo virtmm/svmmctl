@@ -1,0 +1,34 @@
+# Example unit: keep a git branch applied to SVMM. Adjust -repo, -branch and -path.
+# /etc/svmmctl/gitops.env sets SVMM_SERVER, SVMM_TOKEN_FILE (the gitops service account's token)
+# and SVMM_CA. Create the user first: useradd --system --home-dir /var/lib/svmmctl svmmctl
+[Unit]
+Description=svmmctl gitops pull
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=svmmctl
+Group=svmmctl
+EnvironmentFile=/etc/svmmctl/gitops.env
+ExecStart=/usr/local/bin/svmmctl gitops pull -repo https://git.example.com/infra/vms.git -repo-id lab -branch main -state /var/lib/svmmctl/gitops
+StateDirectory=svmmctl/gitops
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=30s
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

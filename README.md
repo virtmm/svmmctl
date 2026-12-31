@@ -85,11 +85,11 @@ default `svmmctl` shares it, so a prune of one directory would delete the worklo
 Orphans only exist when `-f` names a directory: a single file is not the whole desired state, so
 `-prune` with a file is a usage error. Under a directory with a `gitops.yaml` (`repo_id: NAME`),
 found in the directory of `-f` or in a parent up to the one that holds `.git`, the manager is `gitops:NAME` and `apply`
-refuses: `diff` works there. A `gitops.yaml` in a directory below the one of `-f` is an error (exit 5): run `diff` on that
-directory itself.
+refuses: `diff` works there, and `svmmctl gitops pull` applies it. A `gitops.yaml` in a directory below the one of `-f` is an
+error (exit 5): run `diff` on that directory itself.
 
 A prune with no workload file at all (a wrong path, a commit that moved the files) is refused with exit 5
-and deletes nothing, in `apply -prune`.
+and deletes nothing, in `apply -prune` and in `gitops pull`.
 `delete` deletes only a workload of `-manager` (default `svmmctl`), or another manager's with `-force`;
 `delete -f` refuses a file in a gitops repository: remove the file from the repository instead.
 
@@ -120,10 +120,48 @@ Errors from the server (`401`, `403`, `404`, `409`, `422`, `503`) are shown with
 The reference of what the API offers is `docs/rest_api.yaml` in the
 SVMM workspace; the wiki page *REST API* has examples with `curl`.
 
+## GitOps
+
+`svmmctl gitops pull` keeps a git branch applied to SVMM. A repository (or a directory of it, named
+by `-path`) holds workload files and, at its root, a `gitops.yaml`:
+
+```
+vms/
+  gitops.yaml      repo_id: lab
+  web.yaml
+  db/postgres.yaml
+```
+
+`repo_id` (`[a-z0-9-]+`) names the manager: `gitops:lab`. The puller is told the same name with
+`-repo-id` and refuses a round whose `gitops.yaml` names another, so a commit cannot point the prune
+at the workloads of another repository. Each round fetches the branch into a
+disposable checkout and applies the directory as `apply -prune` would, so a file removed from git
+deletes its workload; workloads of other managers are left alone. A missing or bad `gitops.yaml`
+refuses the round, and so does a submodule in that directory: its files are not in the checkout.
+A `gitops.yaml` below that directory stops the round too: its workloads belong to another repository.
+
+```
+svmmctl gitops pull -repo https://git.example.com/infra/vms.git -repo-id lab -branch main -path vms -once
+svmmctl gitops status
+```
+
+Without `-once` a round runs every `-interval` (default `1m`) until SIGINT or SIGTERM, which
+also stop a round in flight (it is recorded as failed, `-once` exits 1, and the next start finishes the
+work). The state directory (`-state`, default `$XDG_STATE_HOME/svmmctl/gitops`) holds `checkout`,
+which each round resets and cleans, `checkout.owner`, which says that the puller made it (a `checkout`
+without it is refused with exit 5 and left alone), a lock (one puller
+per state directory: a second one exits 5) and `status.json`, the last round, which
+`svmmctl gitops status` prints without a server or a token. Git runs as the `git` binary, with the
+credentials it already knows, and only over `https` or `ssh` (`GIT_ALLOW_PROTOCOL=https:ssh`: no `file:` path, no `git://`, no `ext::` helper); user and password in `-repo` are left out of output and status.
+
+[`contrib/svmmctl-gitops.service`](contrib/svmmctl-gitops.service) is an example systemd unit. Give
+it the token of a service account made for gitops, in `SVMM_TOKEN_FILE`, not a person's token:
+everything it writes is then attributed to the repository.
+
 ## Demo without a server
 
-`svmm-fakeapi` serves the Workloads API in memory over HTTPS, so `get`, `diff` and `apply` can be
-shown before an SVMM server has `/workloads`. Its reconciler only pretends: a
+`svmm-fakeapi` serves the Workloads API in memory over HTTPS, so `get`, `diff`, `apply` and
+`gitops pull` can be shown before an SVMM server has `/workloads`. Its reconciler only pretends: a
 workload is `running` (or `stopped` when `power: stopped`) on its pinned host, and no VM is made.
 Nothing is kept after it stops (Ctrl-C).
 

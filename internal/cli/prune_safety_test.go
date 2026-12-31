@@ -130,14 +130,18 @@ type psBrokenPipe struct{}
 
 func (psBrokenPipe) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
 
-// A lost answer must not exit 0, for the workload commands too.
+// A lost answer must not exit 0, for the workload and gitops commands too.
 func TestWorkloadOutputErrorsAreErrors(t *testing.T) {
 	getenv := psEnv(t)
 	dir := t.TempDir()
 	psFile(t, dir, "db.yaml")
+	state := t.TempDir()
+	os.WriteFile(filepath.Join(state, "status.json"), []byte(`{"repo":"r","exit":0,"lines":["x"]}`), 0o600)
 	for _, args := range [][]string{
 		{"apply", "-f", dir},
 		{"get", "workloads"},
+		{"gitops", "status", "-state", state},
+		{"-o", "json", "gitops", "status", "-state", state},
 	} {
 		var errb strings.Builder
 		if code := cli.Run(args, strings.NewReader(""), psBrokenPipe{}, &errb, getenv); code != 1 {

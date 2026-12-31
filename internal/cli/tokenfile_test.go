@@ -29,4 +29,9 @@ func TestTokenFileModeWarning(t *testing.T) {
 	if code != 0 || !strings.Contains(errs, "readable by group or other") || strings.Contains(errs, "tok\n") {
 		t.Fatalf("0644: code=%d err=%q", code, errs)
 	}
+	// The gitops service reads its token from a file too.
+	_, _, errs = psRun(getenv, "gitops", "pull", "-repo", "https://127.0.0.1:1/x.git", "-repo-id", "lab", "-state", t.TempDir(), "-once")
+	if !strings.Contains(errs, "readable by group or other") {
+		t.Fatalf("gitops pull 0644: err=%q", errs)
+	}
 }
