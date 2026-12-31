@@ -32,7 +32,7 @@ type Client struct {
 	base  *url.URL
 	token string
 	http  *http.Client
-	ctx   context.Context // bounds Do and DoHeader; nil means no bound
+	ctx   context.Context // bounds every request; nil means no bound
 }
 
 // WithContext returns a client whose requests all end with ctx.
@@ -194,8 +194,16 @@ func (c *Client) Do(method, p string, body []byte) ([]byte, error) {
 	return c.do(c.context(), method, p, body, nil)
 }
 
-// DoContext is Do bounded by ctx, for a caller with its own deadline.
+// DoContext is Do that also ends with ctx, for a caller with its own deadline.
 func (c *Client) DoContext(ctx context.Context, method, p string, body []byte) ([]byte, error) {
+	bound := c.context()
+	// AfterFunc alone would let a request start after the end of bound.
+	if err := bound.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(bound, cancel)()
 	return c.do(ctx, method, p, body, nil)
 }
 
