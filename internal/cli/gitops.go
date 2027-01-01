@@ -377,14 +377,17 @@ func (p *puller) checkTree(checkout, dir string) error {
 		if strings.HasPrefix(meta, "160000 ") && (within(name, rel) || within(rel, name)) {
 			return &exitError{code: exitRefused, msg: fmt.Sprintf("%s is a submodule, whose files are not in the checkout: refusing to apply", name)}
 		}
-		if !within(name, rel) {
+		found = found || within(name, rel)
+		// VMS/Web.yaml lands in vms on a disk that ignores case.
+		folded, prefix := strings.ToLower(name), strings.ToLower(rel)
+		if !within(folded, prefix) || !isWorkloadFile(name) {
 			continue
 		}
-		found = true
-		if !isWorkloadFile(name) {
+		// loadWorkloads leaves out the hidden directories under dir too.
+		below := "/" + strings.TrimPrefix(folded, prefix+"/")
+		if strings.Contains(below[:strings.LastIndex(below, "/")], "/.") {
 			continue
 		}
-		folded := strings.ToLower(name)
 		if other, ok := files[folded]; ok {
 			return &exitError{code: exitRefused, msg: fmt.Sprintf("%s and %s differ only in case, and some disks keep only one of them: refusing to apply", other, name)}
 		}

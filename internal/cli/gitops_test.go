@@ -226,9 +226,17 @@ func TestGitopsPullRefusesNamesThatDifferOnlyInCase(t *testing.T) {
 	if code, _, errs := svmmctl(t, env, pull...); code != 0 || f.wl[idA] == nil {
 		t.Fatalf("outside -path: code=%d err=%q", code, errs)
 	}
-	add("vms/Web.YAML")
-	if code, _, errs := svmmctl(t, env, pull...); code != 5 || f.wl[idA] == nil || !strings.Contains(errs, "differ only in case") {
-		t.Fatalf("code=%d store=%v err=%q", code, f.wl, errs)
+	add("vms/.github/ci.yml")
+	add("vms/.github/CI.yml")
+	if code, _, errs := svmmctl(t, env, pull...); code != 0 || f.wl[idA] == nil {
+		t.Fatalf("hidden directory: code=%d err=%q", code, errs)
+	}
+	for _, name := range []string{"VMS/Web.yaml", "vms/Web.YAML"} {
+		add(name)
+		if code, _, errs := svmmctl(t, env, pull...); code != 5 || f.wl[idA] == nil || !strings.Contains(errs, "differ only in case") {
+			t.Fatalf("%s: code=%d store=%v err=%q", name, code, f.wl, errs)
+		}
+		git(t, work, "update-index", "--force-remove", name)
 	}
 }
 
