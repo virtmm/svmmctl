@@ -23,4 +23,7 @@
     <param name="compression">gz</param>
   </service>
   <service name="set_version" mode="buildtime"/>
+  <service name="go_modules">
+    <param name="compression">gz</param>
+  </service>
 </services>
