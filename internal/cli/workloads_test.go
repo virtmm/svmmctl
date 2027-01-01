@@ -159,7 +159,11 @@ func TestGitOpsMarkerBelowTheRootIsRefused(t *testing.T) {
 	for _, marker := range []string{"gitops.yaml", "gitops.yml"} {
 		f := newFake()
 		env := fakeEnv(t, f)
-		dir := t.TempDir()
+		// svmmctl resolves symlinks (/var is one on macOS), so the expected paths must be too.
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		writeFile(t, dir, "web.yaml", wlYAML(idA, "web", 1024))
 		writeFile(t, dir, ".hidden/"+marker, "repo_id: hidden\n")
 		if code, _, errs := svmmctl(t, env, "diff", "-f", dir); code != 4 {

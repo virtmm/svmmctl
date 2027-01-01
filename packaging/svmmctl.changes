@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Fri Jan  1 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.10.0: workloads and GitOps (they need server 0.10.0 or later):
+  * get workloads, get workload ID, diff, apply (with -prune, -force and
+    -manager) and delete for workloads written as YAML files
+  * gitops pull and gitops status keep a git branch applied as manager
+    gitops:REPO_ID
+  * svmm-fakeapi serves the Workloads API in memory for a demo without a
+    server
+  * the Go modules are packaged, so OBS builds svmmctl again
+
+-------------------------------------------------------------------
 Thu Dec 24 10:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.9.1: first package, same version as the server. whoami, clusters, hosts,
