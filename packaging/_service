@@ -24,6 +24,9 @@
   </service>
   <service name="set_version" mode="buildtime"/>
   <service name="go_modules">
+    <!-- Without this the service looks for _service:extract_file:svmmctl*.tar.* and does not find the
+         archive that obs_scm made ("Archive autodetection found no matching archive"). -->
+    <param name="archive">*.obscpio</param>
     <param name="compression">gz</param>
   </service>
 </services>
