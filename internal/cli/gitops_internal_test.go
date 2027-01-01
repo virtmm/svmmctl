@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -98,5 +99,34 @@ func TestGitOutputHidesEverySecretOfTheURL(t *testing.T) {
 	}
 	if got := say("ssh://git@h.example/x.git", "git@h.example: Permission denied"); !strings.Contains(got, "git@h.example: Permission") {
 		t.Errorf("an ssh user is no secret: %q", got)
+	}
+}
+
+// A disk that ignores case opens the directory vms as VMS: the checks would match nothing.
+func TestCheckTreeRefusesAPathInAnotherCase(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "vms"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "vms", "web.yaml"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &puller{ctx: context.Background()}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "."},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "one"},
+	} {
+		if _, err := p.git(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for dir, ok := range map[string]bool{".": true, "vms": true, "VMS": false} {
+		if err := p.checkTree(root, filepath.Join(root, dir)); (err == nil) != ok {
+			t.Errorf("%s: %v", dir, err)
+		}
 	}
 }
