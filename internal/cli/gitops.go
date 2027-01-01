@@ -91,6 +91,13 @@ func gitopsCmd(args []string, stdout, stderr io.Writer, getenv func(string) stri
 		if err != nil {
 			return usageError(stderr, err.Error())
 		}
+		if _, err := exec.LookPath("git"); err != nil {
+			fmt.Fprintln(stderr, "svmmctl: gitops pull needs git:", err)
+			return exitConfig
+		}
+		if err := checkBranch(p.branch); err != nil {
+			return usageError(stderr, err.Error())
+		}
 		if p.c, err = newClient(getenv); err != nil {
 			fmt.Fprintln(stderr, "svmmctl:", err)
 			return exitConfig
@@ -119,6 +126,10 @@ func checkPullArgs(extra []string, repo, repoID, branch, path string, interval t
 	case interval <= 0:
 		return errors.New("-interval must be more than zero")
 	}
+	return nil
+}
+
+func checkBranch(branch string) error {
 	if err := exec.Command("git", "check-ref-format", "--branch", branch).Run(); err != nil {
 		return fmt.Errorf("-branch %q is not a valid branch name", branch)
 	}
@@ -210,7 +221,7 @@ func (p *puller) apply(stdout, stderr io.Writer, commit *string) int {
 		fmt.Fprintln(stderr, "svmmctl:", err)
 		return exitRefused
 	}
-	if err := p.refuseSubmodules(checkout, dir); err != nil {
+	if err := p.checkTree(checkout, dir); err != nil {
 		return report(stderr, err)
 	}
 	repoID, err := readGitOps(dir)
@@ -342,9 +353,11 @@ func (p *puller) update(checkout string) (commit string, broken bool, err error)
 	return commit, err != nil, err
 }
 
-// refuseSubmodules refuses a commit with a submodule at, under or above dir: it is an empty
-// directory in the checkout, so a prune would delete the workloads that are in it.
-func (p *puller) refuseSubmodules(checkout, dir string) error {
+// checkTree refuses a commit that the checkout may not show whole, because a prune would delete the
+// workloads that are missing in it: one with a submodule at, under or above dir (an empty directory),
+// or with two workload files whose names differ only in case (one file on a disk that ignores case).
+// The second is refused on every disk, so that a commit means the same everywhere.
+func (p *puller) checkTree(checkout, dir string) error {
 	root, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		return err
@@ -358,11 +371,31 @@ func (p *puller) refuseSubmodules(checkout, dir string) error {
 		return err
 	}
 	within := func(p, dir string) bool { return dir == "." || p == dir || strings.HasPrefix(p, dir+"/") }
+	files, found := map[string]string{}, rel == "."
 	for _, entry := range strings.Split(tree, "\x00") {
 		meta, name, _ := strings.Cut(entry, "\t")
 		if strings.HasPrefix(meta, "160000 ") && (within(name, rel) || within(rel, name)) {
 			return &exitError{code: exitRefused, msg: fmt.Sprintf("%s is a submodule, whose files are not in the checkout: refusing to apply", name)}
 		}
+		found = found || within(name, rel)
+		// VMS/Web.yaml lands in vms on a disk that ignores case.
+		folded, prefix := strings.ToLower(name), strings.ToLower(rel)
+		if !within(folded, prefix) || !isWorkloadFile(name) {
+			continue
+		}
+		// loadWorkloads leaves out the hidden directories under dir too.
+		below := "/" + strings.TrimPrefix(folded, prefix+"/")
+		if strings.Contains(below[:strings.LastIndex(below, "/")], "/.") {
+			continue
+		}
+		if other, ok := files[folded]; ok {
+			return &exitError{code: exitRefused, msg: fmt.Sprintf("%s and %s differ only in case, and some disks keep only one of them: refusing to apply", other, name)}
+		}
+		files[folded] = name
+	}
+	if !found {
+		// A disk that ignores case opens vms as VMS too, and nothing above was checked.
+		return &exitError{code: exitRefused, msg: fmt.Sprintf("the commit has no directory %s (case matters): refusing to apply", rel)}
 	}
 	return nil
 }

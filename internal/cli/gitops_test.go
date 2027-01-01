@@ -205,6 +205,49 @@ func TestGitopsPullPrefersTheBranchToATag(t *testing.T) {
 	}
 }
 
+// A disk that ignores case keeps one of the two files: the other workload must not look removed.
+func TestGitopsPullRefusesNamesThatDifferOnlyInCase(t *testing.T) {
+	f := newFake()
+	env := fakeEnv(t, f)
+	remote, work := gitopsRepo(t)
+	writeFile(t, work, "vms/gitops.yaml", "repo_id: lab\n")
+	writeFile(t, work, "vms/web.yaml", wlYAML(idA, "web", 1024))
+	writeFile(t, work, "other/x.yaml", "a: 1\n")
+	push(t, work, "one vm")
+	// Through the index: the disk of this test may ignore case too.
+	add := func(name string) {
+		blob := strings.TrimSpace(git(t, work, "hash-object", "-w", "vms/web.yaml"))
+		git(t, work, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+name)
+		git(t, work, "commit", "-q", "-m", name)
+		git(t, work, "push", "-q", "origin", "main")
+	}
+	pull := []string{"gitops", "pull", "-repo", remote, "-repo-id", "lab", "-state", t.TempDir(), "-path", "vms", "-once"}
+	add("other/X.yaml")
+	if code, _, errs := svmmctl(t, env, pull...); code != 0 || f.wl[idA] == nil {
+		t.Fatalf("outside -path: code=%d err=%q", code, errs)
+	}
+	add("vms/.github/ci.yml")
+	add("vms/.github/CI.yml")
+	if code, _, errs := svmmctl(t, env, pull...); code != 0 || f.wl[idA] == nil {
+		t.Fatalf("hidden directory: code=%d err=%q", code, errs)
+	}
+	for _, name := range []string{"VMS/Web.yaml", "vms/Web.YAML"} {
+		add(name)
+		if code, _, errs := svmmctl(t, env, pull...); code != 5 || f.wl[idA] == nil || !strings.Contains(errs, "differ only in case") {
+			t.Fatalf("%s: code=%d store=%v err=%q", name, code, f.wl, errs)
+		}
+		git(t, work, "update-index", "--force-remove", name)
+	}
+}
+
+func TestGitopsPullWithoutGitSaysSo(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	code, _, errs := svmmctl(t, fakeEnv(t, newFake()), "gitops", "pull", "-repo", "https://git.example.com/x.git", "-repo-id", "lab", "-state", t.TempDir(), "-once")
+	if code != 3 || !strings.Contains(errs, "needs git") || strings.Contains(errs, "branch") {
+		t.Fatalf("code=%d err=%q", code, errs)
+	}
+}
+
 // A submodule is an empty directory in the checkout: its workloads must not look removed.
 func TestGitopsPullRefusesASubmodule(t *testing.T) {
 	f := newFake()

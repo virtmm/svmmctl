@@ -138,6 +138,7 @@ at the workloads of another repository. Each round fetches the branch into a
 disposable checkout and applies the directory as `apply -prune` would, so a file removed from git
 deletes its workload; workloads of other managers are left alone. A missing or bad `gitops.yaml`
 refuses the round, and so does a submodule in that directory: its files are not in the checkout.
+Two workload files whose names differ only in case stop it as well: some disks keep only one of them.
 A `gitops.yaml` below that directory stops the round too: its workloads belong to another repository.
 
 ```
