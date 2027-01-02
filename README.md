@@ -10,7 +10,7 @@ pools and volumes, networks, commands and their results, users and tokens, the a
 
 The only thing left out is what the API leaves out: the graphical and serial consoles.
 
-> **Status: early (version 0.10.0).** `whoami`, `api`, `clusters`, `hosts`, `vms`, `vm show`, the power actions, `command`,
+> **Status: early (version 0.11.0).** `whoami`, `api`, `clusters`, `hosts`, `vms`, `vm show`, the power actions, `command`,
 > the workload commands (`get`, `diff`, `apply`, `delete`) and `gitops pull` / `status` work; the others follow. The workload
 > commands need server 0.10.0 or later (the Workloads API); the rest works with 0.9.x servers too. This page says what `svmmctl` is meant to be, so that the next
 > commands follow it.

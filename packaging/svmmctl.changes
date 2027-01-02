@@ -1,4 +1,9 @@
 -------------------------------------------------------------------
+Sat Jan  2 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.11.0: same version as the server; no change in the commands (a build fix).
+
+-------------------------------------------------------------------
 Fri Jan  1 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.10.0: workloads and GitOps (they need server 0.10.0 or later):
