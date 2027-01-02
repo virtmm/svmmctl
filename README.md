@@ -10,7 +10,7 @@ pools and volumes, networks, commands and their results, users and tokens, the a
 
 The only thing left out is what the API leaves out: the graphical and serial consoles.
 
-> **Status: early (version 0.10.0).** `whoami`, `api`, `clusters`, `hosts`, `vms`, `vm show`, the power actions, `command`,
+> **Status: early (version 0.10.0).** `whoami`, `api`, `clusters`, `hosts`, `vms`, `vm show`, the power actions, `command`, `user password`,
 > the workload commands (`get`, `diff`, `apply`, `delete`) and `gitops pull` / `status` work; the others follow. The workload
 > commands need server 0.10.0 or later (the Workloads API); the rest works with 0.9.x servers too. This page says what `svmmctl` is meant to be, so that the next
 > commands follow it.
@@ -35,6 +35,9 @@ the machine: `SVMM_TOKEN_FILE` names a file that holds the token. `svmmctl` warn
 private CA is trusted with a CA file (`SVMM_CA`, PEM), not by turning verification off. Only `https://`
 servers are accepted, and redirects are never followed, so the token cannot be sent anywhere else.
 
+When the administrator password is lost and no administrator token is left, run `sudo svmm-reset-password`
+on the primary server (server releases after 0.10.0).
+
 ## Using it
 
 The commands follow the API: a noun for what you work on and a verb for what you do. The output is a
@@ -48,6 +51,7 @@ svmmctl vms -state running          # VMs; filters -q TEXT, -cluster ID, -host U
 svmmctl vm show web-1                # one VM in JSON; a VM is its name or AGENT_ID/UUID
 svmmctl vm start -wait 2m web-1      # power actions: start, stop, force_stop, reboot, pause, resume
 svmmctl command -wait 1m ID          # the state and the result of a command
+svmmctl user password ann < FILE     # a new password for a user, one line on stdin; needs an administrator token
 svmmctl api GET /vms                 # any API call: method, path and, when it takes one, a JSON body
 svmmctl get workloads                # the workloads: id, name, phase, host, lifecycle, manager
 svmmctl get workload ID              # one workload in JSON
