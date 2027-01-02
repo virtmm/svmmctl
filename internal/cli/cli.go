@@ -28,6 +28,7 @@ commands:
   vm ACTION [-wait DUR] VM    ACTION is start, stop, force_stop, reboot, pause or resume;
                               -wait waits up to DUR (e.g. 2m) for the result
   command [-wait DUR] ID      a command's status; -wait waits while it is pending
+  user password NAME          a new password for a user, one line on stdin (administrator token)
   api METHOD PATH [-d -]      any API call; -d - reads a JSON body from stdin
 
   get workloads               the workloads you can see
@@ -172,6 +173,15 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(s
 			return usageError(stderr, err.Error())
 		}
 		run = func(c *client.Client) error { return commandShow(c, stdout, *output, args[0], wait) }
+	case "user":
+		if len(rest) != 3 || rest[1] != "password" || rest[2] == "" {
+			return usageError(stderr, "user needs password NAME, and the new password on stdin")
+		}
+		password, err := readPassword(stdin)
+		if err != nil {
+			return usageError(stderr, err.Error())
+		}
+		run = func(c *client.Client) error { return userPassword(c, stdout, *output, rest[2], password) }
 	case "api":
 		method, p, body, err := apiArgs(rest[1:], stdin)
 		if err != nil {
